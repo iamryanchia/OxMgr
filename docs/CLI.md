@@ -40,6 +40,7 @@ Common options:
 - `--crash-restart-limit <n>` (default: `3`, `0` disables the 5-minute crash-loop cutoff)
 - `--cwd <path>`
 - `--env KEY=VALUE` (repeatable)
+- `--user <user>` (run as this user name or numeric uid; requires a root daemon or CAP_SETUID/CAP_SETGID, Unix only)
 - `--watch` (watch working directory and restart on file changes)
 - `--watch-path <path>` (repeatable; watch explicit paths instead of only `cwd`)
 - `--ignore-watch <regex>` (repeatable; ignore matching paths during watch scans)

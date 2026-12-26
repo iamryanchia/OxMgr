@@ -102,6 +102,8 @@ struct BundleService {
     stdout_log_override: Option<PathBuf>,
     #[serde(default)]
     stderr_log_override: Option<PathBuf>,
+    #[serde(default)]
+    user: Option<String>,
 }
 
 /// Returns a filesystem-friendly default file name for a process bundle.
@@ -338,6 +340,7 @@ impl BundleService {
             schedule: process.schedule.clone(),
             stdout_log_override: None,
             stderr_log_override: None,
+            user: process.user.clone(),
         }
     }
 
@@ -380,6 +383,7 @@ impl BundleService {
             schedule: self.schedule,
             stdout_log_override: self.stdout_log_override,
             stderr_log_override: self.stderr_log_override,
+            user: self.user,
         }
     }
 }
@@ -647,6 +651,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         };
 
         let err = super::validate_service(&payload).expect_err("expected validation error");
@@ -693,6 +698,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         };
 
         let err = super::validate_service(&payload).expect_err("expected hash validation error");
@@ -712,6 +718,7 @@ mod tests {
             pre_reload_cmd: None,
             cwd: Some(PathBuf::from("/srv/api")),
             env: HashMap::from([("NODE_ENV".to_string(), "production".to_string())]),
+            user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 10,
             restart_count: 0,

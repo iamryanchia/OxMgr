@@ -159,15 +159,19 @@ async fn spawn_entry(config: &AppConfig, entry: &mut RuntimeEntry) -> Result<()>
     let mut command = Command::new(&spawn.program);
     #[cfg(unix)]
     {
-        // Keep each managed process in its own process group for signal fan-out.
+        let identity = crate::process::privilege::resolve_user(entry.spec.user.as_deref())
+            .with_context(|| format!("failed to resolve user for {}", entry.name))?;
+        if let Some(identity) = identity.as_ref() {
+            if let Some(home) = identity.home.as_ref() {
+                command.env("HOME", home);
+            }
+            command.env("USER", &identity.name);
+            command.env("LOGNAME", &identity.name);
+        }
+        // Keep each managed process in its own process group for signal
+        // fan-out, then drop to the configured user before the exec.
         unsafe {
-            command.pre_exec(|| {
-                if nix::libc::setpgid(0, 0) == 0 {
-                    Ok(())
-                } else {
-                    Err(std::io::Error::last_os_error())
-                }
-            });
+            command.pre_exec(crate::process::privilege::make_pre_exec(identity));
         }
     }
     command
@@ -205,9 +209,17 @@ async fn spawn_entry(config: &AppConfig, entry: &mut RuntimeEntry) -> Result<()>
         command.env("ROCR_VISIBLE_DEVICES", "");
     }
 
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("failed to spawn {}", entry.spec.command))?;
+    let spawn_result = command.spawn();
+    let mut child = match (spawn_result, entry.spec.user.as_deref()) {
+        (Err(err), Some(user)) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+            anyhow::bail!(
+                "failed to spawn {} as user `{user}`: {err}; {}",
+                entry.spec.command,
+                crate::process::privilege::PRIVILEGE_HINT
+            );
+        }
+        (result, _) => result.with_context(|| format!("failed to spawn {}", entry.spec.command))?,
+    };
 
     if let Some(stdout) = child.stdout.take() {
         forward_logs(stdout, entry.name.clone(), "stdout".to_string(), false);
@@ -685,6 +697,7 @@ module.exports = {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         }
     }
 

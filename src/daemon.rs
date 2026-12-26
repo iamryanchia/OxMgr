@@ -1347,6 +1347,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         };
 
         manager
@@ -1420,6 +1421,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         };
 
         manager
@@ -1580,6 +1582,7 @@ mod tests {
             pre_reload_cmd: None,
             cwd: None,
             env: HashMap::new(),
+            user: None,
             restart_policy: RestartPolicy::Always,
             max_restarts: 5,
             restart_count: 2,

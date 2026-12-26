@@ -254,6 +254,7 @@ fn watch_settings_match(existing: &ManagedProcess, desired: &StartProcessSpec) -
 
 fn runtime_settings_match(existing: &ManagedProcess, desired: &StartProcessSpec) -> bool {
     existing.cwd == desired.cwd
+        && existing.user == desired.user
         && existing.cluster_mode == desired.cluster_mode
         && existing.cluster_instances == desired.cluster_instances
         && existing.namespace == desired.namespace
@@ -386,6 +387,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         }
     }
 
@@ -410,6 +412,7 @@ mod tests {
             pre_reload_cmd: desired.pre_reload_cmd.clone(),
             cwd: desired.cwd.clone(),
             env: desired.env.clone(),
+            user: None,
             restart_policy: desired.restart_policy.clone(),
             max_restarts: desired.max_restarts,
             restart_count: 0,

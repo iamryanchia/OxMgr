@@ -58,6 +58,8 @@ pub struct EcosystemProcessSpec {
     pub schedule: Option<String>,
     pub stdout_log_override: Option<PathBuf>,
     pub stderr_log_override: Option<PathBuf>,
+    /// User name (or numeric user id) the process should be spawned as.
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,8 +121,30 @@ struct EcosystemApp {
     out_file: Option<PathBuf>,
     error_file: Option<PathBuf>,
     log_file: Option<PathBuf>,
+    /// User the process should run as; accepts a user name or a numeric uid
+    /// (`user: "www-data"`, `uid: 1000`, `uid: "1000"` in ecosystem files).
+    #[serde(alias = "uid")]
+    user: Option<EcosystemUserValue>,
     #[serde(flatten)]
     extra: HashMap<String, Value>,
+}
+
+/// Accepts a user written either as a name (`"www-data"`) or a numeric id
+/// (`1000` or `"1000"`), since PM2 ecosystem files use both spellings.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum EcosystemUserValue {
+    Name(String),
+    Uid(u32),
+}
+
+impl EcosystemUserValue {
+    fn into_string(self) -> String {
+        match self {
+            Self::Name(name) => name,
+            Self::Uid(uid) => uid.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -190,6 +214,7 @@ struct ResolvedSettings {
     schedule: Option<String>,
     stdout_log_override: Option<PathBuf>,
     stderr_log_override: Option<PathBuf>,
+    user: Option<String>,
 }
 
 /// Loads a PM2-style ecosystem file and normalises it into Oxmgr process
@@ -282,6 +307,7 @@ impl EcosystemApp {
             self.instances.unwrap_or(1).max(1)
         };
         let (watch, watch_paths) = watch_from(self.watch);
+        let user = self.user.map(EcosystemUserValue::into_string);
 
         let mut settings = ResolvedSettings {
             restart_policy: restart_policy_from(self.restart_policy, self.autorestart),
@@ -331,6 +357,7 @@ impl EcosystemApp {
             schedule: None,
             stdout_log_override: self.out_file.clone().or_else(|| self.log_file.clone()),
             stderr_log_override: self.error_file.clone().or_else(|| self.log_file.clone()),
+            user,
         };
 
         if let Some(profile_name) = profile {
@@ -379,6 +406,7 @@ impl EcosystemApp {
             schedule: settings.schedule,
             stdout_log_override: settings.stdout_log_override,
             stderr_log_override: settings.stderr_log_override,
+            user: settings.user,
         })
     }
 
@@ -513,6 +541,29 @@ mod tests {
 
     use super::load_with_profile;
     use crate::process::RestartPolicy;
+
+    #[test]
+    fn load_parses_user_and_uid_fields() {
+        let file_path = temp_file("ecosystem-user");
+        let payload = r#"
+{
+  "apps": [
+    { "name": "api", "cmd": "node server.js", "user": "www-data" },
+    { "name": "worker", "cmd": "node worker.js", "uid": 1000 },
+    { "name": "legacy", "cmd": "node old.js", "uid": "65534" }
+  ]
+}
+"#;
+        fs::write(&file_path, payload).expect("failed to write ecosystem fixture");
+
+        let specs = load_with_profile(&file_path, None).expect("failed to parse ecosystem config");
+        assert_eq!(specs.len(), 3);
+        assert_eq!(specs[0].user.as_deref(), Some("www-data"));
+        assert_eq!(specs[1].user.as_deref(), Some("1000"));
+        assert_eq!(specs[2].user.as_deref(), Some("65534"));
+
+        let _ = fs::remove_file(file_path);
+    }
 
     #[test]
     fn load_parses_cmd_and_health_fields() {

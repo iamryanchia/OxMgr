@@ -39,6 +39,7 @@ fn fixture_process() -> ManagedProcess {
         pre_reload_cmd: None,
         cwd: None,
         env: HashMap::new(),
+        user: None,
         restart_policy: RestartPolicy::OnFailure,
         max_restarts: 10,
         restart_count: 0,

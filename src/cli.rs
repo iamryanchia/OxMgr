@@ -223,6 +223,10 @@ pub struct StartCommand {
     pub cwd: Option<PathBuf>,
     #[arg(long = "env", value_parser = parse_env_var)]
     pub env: Vec<(String, String)>,
+    /// Start the command as this user (name or numeric uid; requires a root
+    /// daemon or CAP_SETUID/CAP_SETGID). Unix only.
+    #[arg(long)]
+    pub user: Option<String>,
     #[arg(long = "health-cmd")]
     pub health_cmd: Option<String>,
     #[arg(long = "health-interval", default_value_t = 30)]

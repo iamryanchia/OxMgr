@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Run processes as a specific user.** `user = "www-data"` in `oxfile.toml` (per app, `[defaults]` and profiles; a user name or a numeric uid) and `oxmgr start --user <user>` spawn the process as that user: the child clears its supplementary groups and switches to the account's gid and uid before the command runs, and its `HOME`, `USER` and `LOGNAME` environment variables are set to the account (entries in `env` still win). Ecosystem configs accept both spellings (`user: "…"` and `uid: 1000`). Stop, restart, reload and the dashboard keep working, which rules out the previous `sudo -u` workaround: a daemon that signalled a process owned by another user got `EPERM` and stop/restart timed out. The daemon must run as root, or the binary must be granted the capabilities once with `sudo setcap cap_setuid,cap_setgid,cap_kill+eip <oxmgr>`; a process whose user matches the daemon's own needs no privileges. Unix only; the setting is rejected with an error on Windows. Proposed in [#132](https://github.com/Vladimir-Urik/OxMgr/issues/132).
+
 ### Fixed
 
 - The stderr tail attached to `process:crashed`, `process:exited` and `job:finished` events, to crash notifications and to `last_error` could miss the last lines a process wrote before it exited, typically the stack trace: the exit was reported as soon as the process ended, while the stderr pipe was still being read (2 of 20 fast crashes lost their last line). The daemon now waits up to one second for the stdout and stderr pipes to be read to the end before it reports the exit, so the tail is complete and every `log:*` event of a process precedes its exit event. A descendant that keeps the pipes open delays the exit report by at most that second.

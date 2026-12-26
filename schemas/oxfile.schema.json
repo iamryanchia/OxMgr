@@ -226,6 +226,11 @@
         },
         "unified_logs": {
           "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "minLength": 1
         }
       }
     },
@@ -363,6 +368,11 @@
         },
         "disabled": {
           "type": "boolean"
+        },
+        "user": {
+          "type": "string",
+          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "minLength": 1
         }
       }
     },
@@ -517,6 +527,11 @@
           "additionalProperties": {
             "$ref": "#/definitions/profile"
           }
+        },
+        "user": {
+          "type": "string",
+          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "minLength": 1
         }
       }
     },

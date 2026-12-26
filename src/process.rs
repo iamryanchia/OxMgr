@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 mod fingerprint;
+pub(crate) mod privilege;
 
 /// Default number of daemon-triggered restarts allowed inside the crash-loop
 /// window before Oxmgr stops retrying automatically.
@@ -208,6 +209,11 @@ pub struct StartProcessSpec {
     pub stdout_log_override: Option<PathBuf>,
     #[serde(default)]
     pub stderr_log_override: Option<PathBuf>,
+    /// User name (or numeric user id) the process is spawned as; requires the
+    /// daemon to run as root or with CAP_SETUID/CAP_SETGID. Absent means the
+    /// daemon's own user.
+    #[serde(default)]
+    pub user: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,6 +231,9 @@ pub struct ManagedProcess {
     pub pre_reload_cmd: Option<String>,
     pub cwd: Option<PathBuf>,
     pub env: HashMap<String, String>,
+    /// User name (or numeric user id) the process is spawned as, if any.
+    #[serde(default)]
+    pub user: Option<String>,
     pub restart_policy: RestartPolicy,
     pub max_restarts: u32,
     pub restart_count: u32,
@@ -516,6 +525,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         };
 
         let mut process = fixture_process();
@@ -660,6 +670,7 @@ mod tests {
             pre_reload_cmd: None,
             cwd: None,
             env: HashMap::new(),
+            user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 10,
             restart_count: 0,
@@ -751,6 +762,7 @@ mod tests {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         }
     }
 }

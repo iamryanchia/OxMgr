@@ -412,7 +412,10 @@ impl ProcessManager {
             schedule,
             stdout_log_override,
             stderr_log_override,
+            user,
         } = spec;
+
+        let user = crate::process::privilege::normalize_user(user)?;
 
         let (command, args) = parse_command_line(&command_line)?;
 
@@ -438,6 +441,14 @@ impl ProcessManager {
             None => self.generate_auto_name(&command),
         };
 
+        #[cfg(not(unix))]
+        if let Some(user) = user.as_deref() {
+            anyhow::bail!(
+                "the `user` setting is only supported on Unix platforms; \
+                 process {resolved_name} cannot be started as user `{user}`"
+            );
+        }
+
         let logs = {
             let mut base =
                 process_logs_for_mode(&self.config.log_dir, &resolved_name, unified_logs);
@@ -460,6 +471,7 @@ impl ProcessManager {
             pre_reload_cmd,
             cwd,
             env,
+            user,
             restart_policy,
             max_restarts,
             restart_count: 0,
@@ -1418,15 +1430,22 @@ impl ProcessManager {
         let mut command = Command::new(&spawn.program);
         #[cfg(unix)]
         {
-            // Put managed children in their own process group so shutdown/restart can target the full tree.
+            let identity = crate::process::privilege::resolve_user(process.user.as_deref())
+                .with_context(|| format!("failed to resolve user for process {}", process.name))?;
+            if let Some(identity) = identity.as_ref() {
+                // Set the account's own environment; values from the process
+                // definition still win because they are applied after these.
+                if let Some(home) = identity.home.as_ref() {
+                    command.env("HOME", home);
+                }
+                command.env("USER", &identity.name);
+                command.env("LOGNAME", &identity.name);
+            }
+            // Detach into the process's own process group (so shutdown and
+            // restart can target the full tree), then drop to the configured
+            // user's gid/uid before the exec.
             unsafe {
-                command.pre_exec(|| {
-                    if nix::libc::setpgid(0, 0) == 0 {
-                        Ok(())
-                    } else {
-                        Err(std::io::Error::last_os_error())
-                    }
-                });
+                command.pre_exec(crate::process::privilege::make_pre_exec(identity));
             }
         }
         command.args(&spawn.args).stdin(Stdio::null());
@@ -1469,9 +1488,17 @@ impl ProcessManager {
             command.env("ROCR_VISIBLE_DEVICES", "");
         }
 
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("failed to spawn {}", process.command))?;
+        let spawn_result = command.spawn();
+        let mut child = match (spawn_result, process.user.as_deref()) {
+            (Err(err), Some(user)) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                anyhow::bail!(
+                    "failed to spawn {} as user `{user}`: {err}; {}",
+                    process.command,
+                    crate::process::privilege::PRIVILEGE_HINT
+                );
+            }
+            (result, _) => result.with_context(|| format!("failed to spawn {}", process.command))?,
+        };
         let pid = child.id().context("spawned child has no pid")?;
 
         // Bind the child's process tree to a kill-on-close job object so no

@@ -160,6 +160,7 @@ Details:
 - `unified_logs`: bool (`true` merges stdout/stderr into one log file)
 - `cron_restart`: cron expression for scheduled restarts of a running service (five fields, or six with seconds first)
 - `schedule`: cron expression that makes the app a scheduled job: it is started at each occurrence and runs to completion instead of being kept running (see [Scheduled Jobs](#scheduled-jobs))
+- `user`: user name (or numeric user id) the process is spawned as (see [Run as a Specific User](#run-as-a-specific-user))
 - `[apps.logs]` (or `[defaults.logs]`): optional table to override log file destinations
   - `stdout`: custom path for the stdout log file
   - `stderr`: custom path for the stderr log file
@@ -262,6 +263,32 @@ Behavior:
 - on macOS/Linux, Oxmgr sets `OXMGR_REUSEPORT=1` and `SO_REUSEPORT=1` in the child env
 - your app must opt in to `SO_REUSEPORT` for zero-downtime reloads
 - Windows does not support `SO_REUSEPORT` and ignores this flag
+
+## Run as a Specific User
+
+```toml
+[[apps]]
+name = "web"
+command = "/srv/web/bin/server"
+user = "www-data"
+```
+
+Behavior:
+
+- `user` accepts a user name or a numeric user id (`"www-data"`, `"1000"`); the app's `HOME`, `USER` and `LOGNAME` environment variables are set to that account (values from `env` still win)
+- the privilege switch happens in the child before the command runs, so the daemon itself is never exposed to the app; supplementary groups are cleared and the primary gid/uid are set
+- stopping, restarting and reloading work as usual because the daemon keeps the required privileges for signals
+- the daemon must run as root, or the oxmgr binary must be granted the capabilities once:
+
+```sh
+sudo setcap cap_setuid,cap_setgid,cap_kill+eip /usr/local/bin/oxmgr
+```
+
+  (`cap_kill` lets a non-root daemon terminate or restart the processes it switched to another user; the spawned process itself does not keep any of these capabilities)
+- a process whose `user` is the same as the daemon's own user needs no privileges at all
+- shell wrappers like `sudo -u <user> <cmd>` are not needed and break stop/restart, because the daemon cannot signal a process owned by another user through `sudo`
+
+Windows does not support `user`; specifying it is rejected with an error.
 
 ## Resource Limits
 

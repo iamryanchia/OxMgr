@@ -12,6 +12,7 @@ impl ManagedProcess {
             command: &self.command,
             args: &self.args,
             cwd: self.cwd.as_ref(),
+            user: self.user.as_deref(),
             env: &self.env,
             pre_reload_cmd: self.pre_reload_cmd.as_deref(),
             restart_policy: &self.restart_policy,
@@ -72,6 +73,7 @@ impl StartProcessSpec {
             command: &command,
             args: &args,
             cwd: self.cwd.as_ref(),
+            user: self.user.as_deref(),
             env: &self.env,
             pre_reload_cmd: self.pre_reload_cmd.as_deref(),
             restart_policy: &self.restart_policy,
@@ -108,6 +110,7 @@ struct ProcessConfigRef<'a> {
     command: &'a str,
     args: &'a [String],
     cwd: Option<&'a PathBuf>,
+    user: Option<&'a str>,
     env: &'a HashMap<String, String>,
     pre_reload_cmd: Option<&'a str>,
     restart_policy: &'a RestartPolicy,
@@ -152,6 +155,11 @@ fn process_config_fingerprint(config: ProcessConfigRef<'_>) -> String {
     payload.push_str("cwd=");
     if let Some(cwd) = config.cwd {
         payload.push_str(&cwd.display().to_string());
+    }
+    payload.push('\n');
+    payload.push_str("user=");
+    if let Some(user) = config.user {
+        payload.push_str(user);
     }
     payload.push('\n');
     payload.push_str("pre_reload_cmd=");

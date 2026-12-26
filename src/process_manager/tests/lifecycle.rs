@@ -267,6 +267,7 @@ async fn reload_process_keeps_existing_pid_when_replacement_fails_readiness() {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         })
         .await
         .expect("initial process should start");
@@ -352,6 +353,7 @@ async fn reload_process_replaces_pid_when_replacement_becomes_ready() {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         })
         .await
         .expect("initial process should start");

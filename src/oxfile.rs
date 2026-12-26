@@ -136,6 +136,7 @@ struct OxDefaults {
     cron_restart: Option<String>,
     schedule: Option<String>,
     logs: Option<OxLogs>,
+    user: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,6 +182,7 @@ struct OxApp {
     cron_restart: Option<String>,
     schedule: Option<String>,
     logs: Option<OxLogs>,
+    user: Option<String>,
     profiles: Option<HashMap<String, OxProfile>>,
     disabled: Option<bool>,
 }
@@ -226,6 +228,7 @@ struct OxProfile {
     cron_restart: Option<String>,
     schedule: Option<String>,
     logs: Option<OxLogs>,
+    user: Option<String>,
     disabled: Option<bool>,
 }
 
@@ -266,6 +269,7 @@ struct Resolved {
     schedule: Option<String>,
     stdout_log_override: Option<PathBuf>,
     stderr_log_override: Option<PathBuf>,
+    user: Option<String>,
     disabled: bool,
 }
 
@@ -348,6 +352,8 @@ struct OxAppOut {
     schedule: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     logs: Option<OxLogs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
 }
 
 fn expand_env_values(env: &mut HashMap<String, String>) -> Result<()> {
@@ -485,6 +491,7 @@ pub fn load_with_profile(path: &Path, profile: Option<&str>) -> Result<Vec<Ecosy
             schedule: resolved.schedule,
             stdout_log_override: resolved.stdout_log_override,
             stderr_log_override: resolved.stderr_log_override,
+            user: resolved.user,
         });
     }
 
@@ -616,6 +623,9 @@ fn resolve_app(
         schedule: app.schedule.clone().or_else(|| defaults.schedule.clone()),
         stdout_log_override: None,
         stderr_log_override: None,
+        user: crate::process::privilege::normalize_user(
+            app.user.clone().or_else(|| defaults.user.clone()),
+        )?,
         disabled: app.disabled.unwrap_or(false),
     };
 
@@ -652,6 +662,9 @@ fn resolve_app(
 }
 
 fn apply_profile(profile: &OxProfile, resolved: &mut Resolved) -> Result<()> {
+    if let Some(user) = &profile.user {
+        resolved.user = crate::process::privilege::normalize_user(Some(user.clone()))?;
+    }
     if let Some(disabled) = profile.disabled {
         resolved.disabled = disabled;
     }
@@ -988,6 +1001,7 @@ pub fn write_from_specs(path: &Path, specs: &[EcosystemProcessSpec]) -> Result<(
                 spec.stdout_log_override.as_ref(),
                 spec.stderr_log_override.as_ref(),
             ),
+            user: spec.user.clone(),
         });
     }
 
@@ -1128,10 +1142,8 @@ combined = "./logs/api.log"
         let _ = fs::remove_file(path);
     }
 
-    #[test]
-    fn write_from_specs_renders_toml() {
-        let path = temp_file("oxfile-write");
-        let specs = vec![EcosystemProcessSpec {
+    fn write_spec_fixture() -> EcosystemProcessSpec {
+        EcosystemProcessSpec {
             command: "sleep 1".to_string(),
             name: Some("worker".to_string()),
             pre_reload_cmd: Some("make build".to_string()),
@@ -1179,7 +1191,14 @@ combined = "./logs/api.log"
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
-        }];
+            user: None,
+        }
+    }
+
+    #[test]
+    fn write_from_specs_renders_toml() {
+        let path = temp_file("oxfile-write");
+        let specs = vec![write_spec_fixture()];
 
         write_from_specs(&path, &specs).expect("failed to write oxfile");
         let rendered = fs::read_to_string(&path).expect("failed to read rendered oxfile");
@@ -1197,6 +1216,75 @@ combined = "./logs/api.log"
         assert!(rendered.contains("ignore_watch = [\"node_modules\"]"));
         assert!(rendered.contains("wait_ready = true"));
         assert!(rendered.contains("unified_logs = true"));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn load_with_profile_resolves_user_and_rejects_empty() {
+        let path = temp_file("oxfile-user");
+        let payload = r#"
+version = 1
+
+[defaults]
+user = "web"
+
+[[apps]]
+name = "api"
+command = "node server.js"
+
+[apps.profiles.prod]
+user = "deploy"
+
+[[apps]]
+name = "worker"
+command = "node worker.js"
+user = "1000"
+"#;
+        fs::write(&path, payload).expect("failed to write oxfile fixture");
+
+        let specs = load_with_profile(&path, None).expect("failed to parse oxfile");
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].user.as_deref(), Some("web"));
+        assert_eq!(specs[1].user.as_deref(), Some("1000"));
+
+        let prod = load_with_profile(&path, Some("prod")).expect("failed to parse oxfile");
+        assert_eq!(prod[0].user.as_deref(), Some("deploy"));
+        assert_eq!(prod[1].user.as_deref(), Some("1000"));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn load_with_profile_rejects_empty_user() {
+        let path = temp_file("oxfile-user-empty");
+        let payload = r#"
+version = 1
+
+[[apps]]
+name = "api"
+command = "node server.js"
+user = "  "
+"#;
+        fs::write(&path, payload).expect("failed to write oxfile fixture");
+
+        let err = load_with_profile(&path, None).expect_err("empty user should fail");
+        assert!(format!("{err:#}").contains("user cannot be empty"));
+
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn write_from_specs_round_trips_user() {
+        let path = temp_file("oxfile-user-write");
+        let mut spec = write_spec_fixture();
+        spec.user = Some("www-data".to_string());
+        write_from_specs(&path, &[spec]).expect("failed to write oxfile");
+        let rendered = fs::read_to_string(&path).expect("failed to read rendered oxfile");
+        assert!(rendered.contains("user = \"www-data\""));
+
+        let specs = load_with_profile(&path, None).expect("failed to re-read rendered oxfile");
+        assert_eq!(specs[0].user.as_deref(), Some("www-data"));
 
         let _ = fs::remove_file(path);
     }

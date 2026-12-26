@@ -766,6 +766,7 @@ mod tests {
             pre_reload_cmd: None,
             cwd: None,
             env: std::collections::HashMap::new(),
+            user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 5,
             restart_count: 0,

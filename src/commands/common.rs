@@ -122,7 +122,15 @@ pub(crate) fn expand_specs_with_deterministic_names(
                 schedule: spec.schedule.clone(),
                 stdout_log_override: spec.stdout_log_override.clone(),
                 stderr_log_override: spec.stderr_log_override.clone(),
+                user: crate::process::privilege::normalize_user(spec.user.clone())?,
             });
+            #[cfg(not(unix))]
+            if let Some(user) = expanded.last().and_then(|spec| spec.user.as_deref()) {
+                anyhow::bail!(
+                    "the `user` setting is only supported on Unix platforms; \
+                     app `{name}` cannot be started as user `{user}`"
+                );
+            }
         }
     }
 
@@ -206,6 +214,7 @@ mod tests {
                 schedule: None,
                 stdout_log_override: None,
                 stderr_log_override: None,
+                user: None,
             }],
             "tests",
         )

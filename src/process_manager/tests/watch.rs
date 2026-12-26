@@ -115,6 +115,7 @@ async fn watch_delay_schedules_restart_until_due() {
             schedule: None,
             stdout_log_override: None,
             stderr_log_override: None,
+            user: None,
         })
         .await
         .expect("initial process should start");
