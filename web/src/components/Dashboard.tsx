@@ -170,7 +170,7 @@ export function Dashboard({ session, onSignedOut }: { session: Session; onSigned
       .filter(
         (p) =>
           !needle ||
-          [p.name, p.namespace ?? "", p.command, String(p.pid ?? ""), String(p.id)].some((v) =>
+          [p.name, p.namespace ?? "", p.run_user ?? "", p.command, String(p.pid ?? ""), String(p.id)].some((v) =>
             v.toLowerCase().includes(needle),
           ),
       )
@@ -221,7 +221,7 @@ export function Dashboard({ session, onSignedOut }: { session: Session; onSigned
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search name, namespace, PID…"
+              placeholder="Search name, namespace, user, PID…"
             />
             <span className="kbd" aria-hidden="true">/</span>
           </label>

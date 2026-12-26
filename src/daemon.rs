@@ -1348,6 +1348,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
 
         manager
@@ -1422,6 +1423,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
 
         manager
@@ -1583,6 +1585,8 @@ mod tests {
             cwd: None,
             env: HashMap::new(),
             user: None,
+            shell_env: true,
+            run_user: None,
             restart_policy: RestartPolicy::Always,
             max_restarts: 5,
             restart_count: 2,

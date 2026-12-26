@@ -137,6 +137,7 @@ struct OxDefaults {
     schedule: Option<String>,
     logs: Option<OxLogs>,
     user: Option<String>,
+    shell_env: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -183,6 +184,7 @@ struct OxApp {
     schedule: Option<String>,
     logs: Option<OxLogs>,
     user: Option<String>,
+    shell_env: Option<bool>,
     profiles: Option<HashMap<String, OxProfile>>,
     disabled: Option<bool>,
 }
@@ -229,6 +231,7 @@ struct OxProfile {
     schedule: Option<String>,
     logs: Option<OxLogs>,
     user: Option<String>,
+    shell_env: Option<bool>,
     disabled: Option<bool>,
 }
 
@@ -270,6 +273,7 @@ struct Resolved {
     stdout_log_override: Option<PathBuf>,
     stderr_log_override: Option<PathBuf>,
     user: Option<String>,
+    shell_env: bool,
     disabled: bool,
 }
 
@@ -354,6 +358,8 @@ struct OxAppOut {
     logs: Option<OxLogs>,
     #[serde(skip_serializing_if = "Option::is_none")]
     user: Option<String>,
+    #[serde(skip_serializing_if = "is_unset_or_true", default)]
+    shell_env: Option<bool>,
 }
 
 fn expand_env_values(env: &mut HashMap<String, String>) -> Result<()> {
@@ -492,6 +498,7 @@ pub fn load_with_profile(path: &Path, profile: Option<&str>) -> Result<Vec<Ecosy
             stdout_log_override: resolved.stdout_log_override,
             stderr_log_override: resolved.stderr_log_override,
             user: resolved.user,
+            shell_env: resolved.shell_env,
         });
     }
 
@@ -626,6 +633,7 @@ fn resolve_app(
         user: crate::process::privilege::normalize_user(
             app.user.clone().or_else(|| defaults.user.clone()),
         )?,
+        shell_env: app.shell_env.or(defaults.shell_env).unwrap_or(true),
         disabled: app.disabled.unwrap_or(false),
     };
 
@@ -662,6 +670,9 @@ fn resolve_app(
 }
 
 fn apply_profile(profile: &OxProfile, resolved: &mut Resolved) -> Result<()> {
+    if let Some(shell_env) = profile.shell_env {
+        resolved.shell_env = shell_env;
+    }
     if let Some(user) = &profile.user {
         resolved.user = crate::process::privilege::normalize_user(Some(user.clone()))?;
     }
@@ -895,6 +906,12 @@ fn normalize_pull_secret_hash(secret: Option<String>) -> Result<Option<String>> 
     Ok(Some(sha256_hex(trimmed.as_bytes())))
 }
 
+/// Keeps the rendered file as the author wrote it: the default (`true`) is
+/// left out.
+fn is_unset_or_true(value: &Option<bool>) -> bool {
+    value.map(|value| value).unwrap_or(true)
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -1002,6 +1019,7 @@ pub fn write_from_specs(path: &Path, specs: &[EcosystemProcessSpec]) -> Result<(
                 spec.stderr_log_override.as_ref(),
             ),
             user: spec.user.clone(),
+            shell_env: Some(spec.shell_env),
         });
     }
 
@@ -1192,6 +1210,7 @@ combined = "./logs/api.log"
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         }
     }
 
@@ -1232,9 +1251,11 @@ user = "web"
 [[apps]]
 name = "api"
 command = "node server.js"
+shell_env = false
 
 [apps.profiles.prod]
 user = "deploy"
+shell_env = true
 
 [[apps]]
 name = "worker"
@@ -1247,10 +1268,16 @@ user = "1000"
         assert_eq!(specs.len(), 2);
         assert_eq!(specs[0].user.as_deref(), Some("web"));
         assert_eq!(specs[1].user.as_deref(), Some("1000"));
+        assert!(!specs[0].shell_env, "app setting applies");
+        assert!(specs[1].shell_env, "shell_env is on by default");
 
         let prod = load_with_profile(&path, Some("prod")).expect("failed to parse oxfile");
         assert_eq!(prod[0].user.as_deref(), Some("deploy"));
         assert_eq!(prod[1].user.as_deref(), Some("1000"));
+        assert!(
+            prod[0].shell_env,
+            "profile setting overrides the app setting"
+        );
 
         let _ = fs::remove_file(path);
     }
@@ -1282,6 +1309,7 @@ user = "  "
         write_from_specs(&path, &[spec]).expect("failed to write oxfile");
         let rendered = fs::read_to_string(&path).expect("failed to read rendered oxfile");
         assert!(rendered.contains("user = \"www-data\""));
+        assert!(!rendered.contains("shell_env"), "the default is left out");
 
         let specs = load_with_profile(&path, None).expect("failed to re-read rendered oxfile");
         assert_eq!(specs[0].user.as_deref(), Some("www-data"));

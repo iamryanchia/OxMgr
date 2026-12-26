@@ -98,5 +98,6 @@ fn build_start_spec(args: StartCommand) -> Result<StartProcessSpec> {
         stdout_log_override: None,
         stderr_log_override: None,
         user: crate::process::privilege::normalize_user(args.user)?,
+        shell_env: !args.no_shell_env,
     })
 }

@@ -29,6 +29,8 @@ fn sample_process() -> ManagedProcess {
         cwd: None,
         env: HashMap::new(),
         user: None,
+        shell_env: true,
+        run_user: None,
         restart_policy: RestartPolicy::OnFailure,
         max_restarts: 10,
         restart_count: 0,

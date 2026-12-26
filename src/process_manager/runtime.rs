@@ -215,6 +215,7 @@ pub(super) fn pid_matches_expected_process(
     expected_program: &str,
     expected_args: &[String],
     expected_cwd: Option<&Path>,
+    expected_user: Option<u32>,
 ) -> bool {
     // Refresh only this PID, with exactly the fields compared below.
     let Ok(mut system) = System::new() else {
@@ -226,18 +227,42 @@ pub(super) fn pid_matches_expected_process(
         ProcessRefreshKind::nothing()
             .with_cmd(UpdateKind::Always)
             .with_cwd(UpdateKind::Always)
-            .with_exe(UpdateKind::Always),
+            .with_exe(UpdateKind::Always)
+            .with_user(UpdateKind::Always),
     );
 
     let Some(info) = system.process(SysPid::from_u32(pid)) else {
         return false;
     };
 
+    // A daemon that is not root is refused the working directory and the
+    // executable of a process that runs as another user (both sit behind the
+    // same access check as ptrace), so neither can be compared. The owner of
+    // the process stands in for them: it is readable by everyone. Taking a
+    // live process for someone else's here would start a second copy of the
+    // service after a daemon restart.
+    let owned_by_expected_user = match expected_user {
+        Some(uid) => info
+            .user_id()
+            .is_some_and(|owner| owner.to_string() == uid.to_string()),
+        None => false,
+    };
+    let cant_compare_paths = expected_user.is_some() && owned_by_expected_user;
+
     if let Some(expected_cwd) = expected_cwd {
         match info.cwd() {
             Some(actual_cwd) if actual_cwd == expected_cwd => {}
+            None if cant_compare_paths => {}
             _ => return false,
         }
+    }
+
+    if info.exe().is_none() && cant_compare_paths {
+        // The command line is readable and has to match in full. A process
+        // that reports none, a zombie for example, matches nothing: an empty
+        // command line would otherwise equal a command without arguments.
+        let cmd = info.cmd();
+        return !cmd.is_empty() && args_match_expected(cmd, expected_program, expected_args);
     }
 
     if !program_matches_expected(info.exe(), expected_program) {

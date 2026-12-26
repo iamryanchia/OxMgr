@@ -104,6 +104,8 @@ struct BundleService {
     stderr_log_override: Option<PathBuf>,
     #[serde(default)]
     user: Option<String>,
+    #[serde(default = "crate::process::default_shell_env")]
+    shell_env: bool,
 }
 
 /// Returns a filesystem-friendly default file name for a process bundle.
@@ -341,6 +343,7 @@ impl BundleService {
             stdout_log_override: None,
             stderr_log_override: None,
             user: process.user.clone(),
+            shell_env: process.shell_env,
         }
     }
 
@@ -384,6 +387,7 @@ impl BundleService {
             stdout_log_override: self.stdout_log_override,
             stderr_log_override: self.stderr_log_override,
             user: self.user,
+            shell_env: self.shell_env,
         }
     }
 }
@@ -652,6 +656,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
 
         let err = super::validate_service(&payload).expect_err("expected validation error");
@@ -699,6 +704,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
 
         let err = super::validate_service(&payload).expect_err("expected hash validation error");
@@ -719,6 +725,8 @@ mod tests {
             cwd: Some(PathBuf::from("/srv/api")),
             env: HashMap::from([("NODE_ENV".to_string(), "production".to_string())]),
             user: None,
+            shell_env: true,
+            run_user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 10,
             restart_count: 0,

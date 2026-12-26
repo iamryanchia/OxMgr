@@ -209,6 +209,10 @@ pub struct ProcessManager {
     /// What started the run of each scheduled job that is running now.
     job_triggers: HashMap<String, crate::process::JobTrigger>,
     system: System,
+    /// Names of the users that own managed processes, by user id, so a user
+    /// is looked up in the user database once. The id is the uid on Unix and
+    /// the security identifier on Windows.
+    user_names: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -262,6 +266,7 @@ impl ProcessManager {
             stderr_buffers: HashMap::new(),
             job_triggers: HashMap::new(),
             system: System::new_all()?,
+            user_names: HashMap::new(),
         })
     }
 
@@ -413,6 +418,7 @@ impl ProcessManager {
             stdout_log_override,
             stderr_log_override,
             user,
+            shell_env,
         } = spec;
 
         let user = crate::process::privilege::normalize_user(user)?;
@@ -472,6 +478,8 @@ impl ProcessManager {
             cwd,
             env,
             user,
+            shell_env,
+            run_user: None,
             restart_policy,
             max_restarts,
             restart_count: 0,
@@ -803,9 +811,36 @@ impl ProcessManager {
             cmd
         };
 
-        if let Some(cwd) = &process.cwd {
-            command.current_dir(cwd);
+        // Like the process itself, the reload command runs as the configured
+        // user, in that user's environment: it usually builds inside the
+        // process's working directory, which the daemon's user may not enter.
+        #[cfg(unix)]
+        let cwd_entered = {
+            let identity = crate::process::privilege::resolve_user(process.user.as_deref())
+                .map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to resolve the user for process {}: {err:#}",
+                        process.name
+                    )
+                })?;
+            crate::process::privilege::prepare_command(
+                &mut command,
+                identity,
+                process.shell_env,
+                &process.name,
+                process.cwd.as_deref(),
+            )
+            .await?
+            .cwd_entered
+        };
+        #[cfg(not(unix))]
+        let cwd_entered = false;
+        if !cwd_entered {
+            if let Some(cwd) = &process.cwd {
+                command.current_dir(cwd);
+            }
         }
+        // The process's own variables come last and override the user's.
         if !process.env.is_empty() {
             command.envs(&process.env);
         }
@@ -1428,33 +1463,42 @@ impl ProcessManager {
         let spawn = resolve_spawn_program(process, &self.config.base_dir)?;
 
         let mut command = Command::new(&spawn.program);
+        // With a configured user, the child is switched to that user, gets
+        // that user's environment, and enters the working directory itself.
         #[cfg(unix)]
-        {
+        let prepared = {
             let identity = crate::process::privilege::resolve_user(process.user.as_deref())
-                .with_context(|| format!("failed to resolve user for process {}", process.name))?;
-            if let Some(identity) = identity.as_ref() {
-                // Set the account's own environment; values from the process
-                // definition still win because they are applied after these.
-                if let Some(home) = identity.home.as_ref() {
-                    command.env("HOME", home);
-                }
-                command.env("USER", &identity.name);
-                command.env("LOGNAME", &identity.name);
-            }
-            // Detach into the process's own process group (so shutdown and
-            // restart can target the full tree), then drop to the configured
-            // user's gid/uid before the exec.
-            unsafe {
-                command.pre_exec(crate::process::privilege::make_pre_exec(identity));
-            }
-        }
-        command.args(&spawn.args).stdin(Stdio::null());
+                .map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to resolve the user for process {}: {err:#}",
+                        process.name
+                    )
+                })?;
+            crate::process::privilege::prepare_command(
+                &mut command,
+                identity,
+                process.shell_env,
+                &process.name,
+                process.cwd.as_deref(),
+            )
+            .await?
+        };
+        // No user switch on this platform: nothing was set up for one.
+        #[cfg(not(unix))]
+        let prepared = ();
+        let stdio = match spawn.stdin {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        };
+        command.args(&spawn.args).stdin(stdio);
 
         prepare_log_files(&logs, self.config.log_rotation)?;
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        if let Some(cwd) = &process.cwd {
-            command.current_dir(cwd);
+        if !prepared.cwd_entered {
+            if let Some(cwd) = &process.cwd {
+                command.current_dir(cwd);
+            }
         }
         if !process.env.is_empty() {
             command.envs(&process.env);
@@ -1488,18 +1532,34 @@ impl ProcessManager {
             command.env("ROCR_VISIBLE_DEVICES", "");
         }
 
-        let spawn_result = command.spawn();
-        let mut child = match (spawn_result, process.user.as_deref()) {
-            (Err(err), Some(user)) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-                anyhow::bail!(
-                    "failed to spawn {} as user `{user}`: {err}; {}",
-                    process.command,
-                    crate::process::privilege::PRIVILEGE_HINT
-                );
-            }
-            (result, _) => result.with_context(|| format!("failed to spawn {}", process.command))?,
+        #[cfg(not(unix))]
+        let spawn_error = |err: std::io::Error| {
+            let () = prepared;
+            anyhow::anyhow!("failed to spawn {}: {err}", process.command)
         };
+        #[cfg(unix)]
+        let spawn_error = |err: std::io::Error| match process.user.as_deref() {
+            Some(user) if prepared.switches_user => crate::process::privilege::spawn_error(
+                &process.command,
+                user,
+                &err,
+                prepared.cwd_entered,
+            ),
+            _ => anyhow::anyhow!("failed to spawn {}: {err}", process.command),
+        };
+        let mut child = command.spawn().map_err(spawn_error)?;
+        if let Some(script) = spawn.stdin {
+            // The pipe holds the whole script; dropping the handle closes it
+            // and tells the child its input is complete.
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(script.as_bytes())
+                    .await
+                    .context("failed to pass the cluster bootstrap to the process")?;
+            }
+        }
         let pid = child.id().context("spawned child has no pid")?;
+        self.refresh_process_owner(pid, process);
 
         // Bind the child's process tree to a kill-on-close job object so no
         // descendant can outlive the managed process (or the daemon itself).
@@ -1856,7 +1916,27 @@ impl ProcessManager {
                 return false;
             }
         };
-        pid_matches_expected_process(pid, &spawn.program, &spawn.args, process.cwd.as_deref())
+        // The configured user is needed as a uid here. On the platforms
+        // without a user switch a process always runs as the daemon.
+        #[cfg(unix)]
+        let expected_user = process
+            .user
+            .as_deref()
+            .and_then(|user| {
+                crate::process::privilege::resolve_user(Some(user))
+                    .ok()
+                    .flatten()
+            })
+            .map(|identity| identity.uid);
+        #[cfg(not(unix))]
+        let expected_user: Option<u32> = None;
+        pid_matches_expected_process(
+            pid,
+            &spawn.program,
+            &spawn.args,
+            process.cwd.as_deref(),
+            expected_user,
+        )
     }
 
     fn resolve_target(&self, target: &str) -> Result<String> {
@@ -1899,6 +1979,73 @@ impl ProcessManager {
         }
     }
 
+    /// What the daemon refreshes about a managed process. `System`'s default
+    /// leaves out the owner of the process, so it is added here.
+    fn process_refresh_kind() -> sysinfo::ProcessRefreshKind {
+        sysinfo::ProcessRefreshKind::nothing()
+            .with_memory()
+            .with_cpu()
+            .with_disk_usage()
+            .with_exe(sysinfo::UpdateKind::OnlyIfNotSet)
+            .with_tasks()
+            .with_user(sysinfo::UpdateKind::OnlyIfNotSet)
+    }
+
+    /// Name of the user with this user id; the id itself when the system has
+    /// no name for it.
+    fn user_name(names: &mut HashMap<String, String>, uid: &sysinfo::Uid) -> String {
+        let uid_text = uid.to_string();
+        if let Some(name) = names.get(&uid_text) {
+            return name.clone();
+        }
+        let name = crate::process::privilege::user_name(uid);
+        names.insert(uid_text, name.clone());
+        name
+    }
+
+    /// Records on `process` which user owns the process that was just started
+    /// as `pid`, so that the owner is known right away instead of at the next
+    /// periodic refresh.
+    fn refresh_process_owner(&mut self, pid: u32, process: &mut ManagedProcess) {
+        let pid = SysPid::from_u32(pid);
+        self.system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            Self::process_refresh_kind(),
+        );
+        let owner = self.system.process(pid).and_then(|info| info.user_id());
+        if let Some(owner) = owner {
+            process.run_user = Some(Self::user_name(&mut self.user_names, owner));
+        }
+    }
+
+    /// Records which user owns each running process. The owner is read from
+    /// the process itself, so a process without a `user` setting shows the
+    /// daemon's own user, which is the user it really runs as. The last owner
+    /// seen stays on the record while the process is not running.
+    fn refresh_process_users(&mut self) {
+        let system = &self.system;
+        let seen: Vec<(u32, &sysinfo::Uid)> = self
+            .processes
+            .values()
+            .filter_map(|process| process.pid)
+            .filter_map(|pid| {
+                let owner = system
+                    .process(SysPid::from_u32(pid))
+                    .and_then(|info| info.user_id())?;
+                Some((pid, owner))
+            })
+            .collect();
+        for (pid, uid) in seen {
+            let name = Self::user_name(&mut self.user_names, uid);
+            for process in self.processes.values_mut() {
+                if process.pid == Some(pid) {
+                    process.run_user = Some(name.clone());
+                }
+            }
+        }
+    }
+
     fn refresh_resource_metrics(&mut self) {
         let now = now_epoch_secs();
         let tracked_pids: Vec<SysPid> = self
@@ -1909,8 +2056,11 @@ impl ProcessManager {
             .collect();
 
         if !tracked_pids.is_empty() {
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&tracked_pids), true);
+            self.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&tracked_pids),
+                true,
+                Self::process_refresh_kind(),
+            );
         }
 
         for process in self.processes.values_mut() {
@@ -1936,6 +2086,8 @@ impl ProcessManager {
                 process.last_metrics_at = Some(now);
             }
         }
+
+        self.refresh_process_users();
     }
 
     async fn run_resource_limit_checks(&mut self) -> Result<()> {

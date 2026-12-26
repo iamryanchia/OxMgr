@@ -909,6 +909,7 @@ async fn submit_create_form(config: &AppConfig, state: &mut DashboardState) {
         stdout_log_override: None,
         stderr_log_override: None,
         user: None,
+        shell_env: true,
     };
 
     match send_request(

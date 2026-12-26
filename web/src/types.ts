@@ -10,6 +10,12 @@ export interface ManagedProcess {
   args: string[];
   cwd: string | null;
   namespace: string | null;
+  /** `user` setting of the process, if any. */
+  user?: string | null;
+  /** User that owns the running process, read from the process itself. */
+  run_user?: string | null;
+  /** Whether a process with a `user` gets that user's login environment. */
+  shell_env?: boolean;
   pid: number | null;
   status: ProcessStatus;
   desired_state: "running" | "stopped";

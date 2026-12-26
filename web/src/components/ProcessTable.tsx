@@ -29,6 +29,7 @@ export function ProcessTable({ groups, grouped, nowSecs, busy, onAction, onOpen 
           <tr>
             <th scope="col">Process</th>
             <th scope="col">Status</th>
+            <th scope="col">User</th>
             <th scope="col" className="num">PID</th>
             <th scope="col" className="num">Uptime</th>
             <th scope="col">CPU</th>
@@ -41,7 +42,7 @@ export function ProcessTable({ groups, grouped, nowSecs, busy, onAction, onOpen 
         {total === 0 && (
           <tbody>
             <tr>
-              <td colSpan={9} className="empty">No processes match the current filter.</td>
+              <td colSpan={10} className="empty">No processes match the current filter.</td>
             </tr>
           </tbody>
         )}
@@ -49,7 +50,7 @@ export function ProcessTable({ groups, grouped, nowSecs, busy, onAction, onOpen 
           <tbody key={group.name}>
             {grouped && (
               <tr className="group-row">
-                <td colSpan={9}>
+                <td colSpan={10}>
                   {group.name} <span className="muted">· {group.processes.length}</span>
                 </td>
               </tr>
@@ -110,6 +111,13 @@ function Row({
               <ClockIcon width={12} height={12} />
               {process.schedule}
             </div>
+          )}
+        </td>
+        <td>
+          {process.run_user ? (
+            <span className="proc-user" title="Owner of the running process">{process.run_user}</span>
+          ) : (
+            <span className="muted" title="Not running since the daemon started">-</span>
           )}
         </td>
         <td className="num">{process.pid ?? "-"}</td>
@@ -215,7 +223,7 @@ function Row({
       </tr>
       {error && (
         <tr className="error-row">
-          <td colSpan={9}>
+          <td colSpan={10}>
             <div className="error-box">
               <AlertIcon width={16} height={16} style={{ color: "var(--bad)", flex: "none" }} />
               <code>{lastLines(stripAnsi(error), 3)}</code>

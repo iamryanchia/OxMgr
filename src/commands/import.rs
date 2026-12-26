@@ -354,6 +354,7 @@ fn expand_ecosystem_specs(specs: Vec<EcosystemProcessSpec>) -> Vec<StartProcessS
                 stdout_log_override: spec.stdout_log_override.clone(),
                 stderr_log_override: spec.stderr_log_override.clone(),
                 user: spec.user.clone(),
+                shell_env: spec.shell_env,
             });
         }
     }
@@ -592,6 +593,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
         let encoded = encode_bundle(&[crate::process::ManagedProcess {
             id: 1,
@@ -602,6 +604,8 @@ mod tests {
             cwd: None,
             env: HashMap::new(),
             user: None,
+            shell_env: true,
+            run_user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 10,
             restart_count: 0,

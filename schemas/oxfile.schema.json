@@ -229,8 +229,12 @@
         },
         "user": {
           "type": "string",
-          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "description": "User name or numeric user id the process is run as. The daemon must run as root, or (Linux only) the oxmgr binary must carry the capabilities CAP_SETUID, CAP_SETGID and CAP_KILL. Unix only: on Windows the setting is rejected.",
           "minLength": 1
+        },
+        "shell_env": {
+          "type": "boolean",
+          "description": "A process with a user setting does not inherit the daemon's environment. With shell_env (default: true) it gets the environment of that user's login session, captured by running the user's login shell; without it only the account's HOME, USER, LOGNAME, SHELL and a base PATH. Entries in env override both."
         }
       }
     },
@@ -371,8 +375,12 @@
         },
         "user": {
           "type": "string",
-          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "description": "User name or numeric user id the process is run as. The daemon must run as root, or (Linux only) the oxmgr binary must carry the capabilities CAP_SETUID, CAP_SETGID and CAP_KILL. Unix only: on Windows the setting is rejected.",
           "minLength": 1
+        },
+        "shell_env": {
+          "type": "boolean",
+          "description": "A process with a user setting does not inherit the daemon's environment. With shell_env (default: true) it gets the environment of that user's login session, captured by running the user's login shell; without it only the account's HOME, USER, LOGNAME, SHELL and a base PATH. Entries in env override both."
         }
       }
     },
@@ -530,8 +538,12 @@
         },
         "user": {
           "type": "string",
-          "description": "User name or numeric user id the process is spawned as. Requires the daemon to run as root or with CAP_SETUID/CAP_SETGID. Unix only.",
+          "description": "User name or numeric user id the process is run as. The daemon must run as root, or (Linux only) the oxmgr binary must carry the capabilities CAP_SETUID, CAP_SETGID and CAP_KILL. Unix only: on Windows the setting is rejected.",
           "minLength": 1
+        },
+        "shell_env": {
+          "type": "boolean",
+          "description": "A process with a user setting does not inherit the daemon's environment. With shell_env (default: true) it gets the environment of that user's login session, captured by running the user's login shell; without it only the account's HOME, USER, LOGNAME, SHELL and a base PATH. Entries in env override both."
         }
       }
     },

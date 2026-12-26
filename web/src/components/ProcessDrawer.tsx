@@ -238,6 +238,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 function Details({ process }: { process: ManagedProcess }) {
   const rows: [string, string][] = [
     ["ID", String(process.id)],
+    ["User", process.run_user ?? "-"],
     ["Namespace", process.namespace ?? "-"],
     ["Command", commandLine(process)],
     ["Working dir", process.cwd ?? "-"],

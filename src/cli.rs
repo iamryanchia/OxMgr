@@ -227,6 +227,11 @@ pub struct StartCommand {
     /// daemon or CAP_SETUID/CAP_SETGID). Unix only.
     #[arg(long)]
     pub user: Option<String>,
+    /// Do not give the command the environment of the user's login session;
+    /// with --user, only the account's HOME, USER, LOGNAME, SHELL and a base
+    /// PATH are set
+    #[arg(long, requires = "user")]
+    pub no_shell_env: bool,
     #[arg(long = "health-cmd")]
     pub health_cmd: Option<String>,
     #[arg(long = "health-interval", default_value_t = 30)]

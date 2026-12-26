@@ -13,13 +13,43 @@ pub(super) async fn execute_health_check(
 ) -> Result<()> {
     let (command, args) = parse_command_line(&check.command)?;
 
-    let mut child = Command::new(command)
+    let mut command = Command::new(command);
+    // A process that runs as a configured user has its health check run as
+    // that user too, with that user's environment: the daemon's own user
+    // cannot enter a working directory inside the user's home, and the check
+    // usually calls a program installed by the user.
+    #[cfg(unix)]
+    let cwd_entered = {
+        let identity =
+            crate::process::privilege::resolve_user(process.user.as_deref()).map_err(|err| {
+                anyhow::anyhow!(
+                    "failed to resolve the user for the health check of {}: {err:#}",
+                    process.name
+                )
+            })?;
+        crate::process::privilege::prepare_command(
+            &mut command,
+            identity,
+            process.shell_env,
+            &process.name,
+            process.cwd.as_deref(),
+        )
+        .await?
+        .cwd_entered
+    };
+    #[cfg(not(unix))]
+    let cwd_entered = false;
+    let command = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .current_dir(process.cwd.as_ref().unwrap_or(&std::env::current_dir()?))
-        .envs(&process.env)
+        .envs(&process.env);
+    if !cwd_entered {
+        let fallback = std::env::current_dir()?;
+        command.current_dir(process.cwd.as_ref().unwrap_or(&fallback));
+    }
+    let mut child = command
         .spawn()
         .context("failed to spawn health-check command")?;
 

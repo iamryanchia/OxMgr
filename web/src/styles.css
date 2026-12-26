@@ -141,7 +141,7 @@ a:hover { color: #f07a55; }
 
 /* ── Table ───────────────────────────────────────────── */
 .table-wrap { overflow-x: auto; }
-table.procs { width: 100%; min-width: 1060px; border-collapse: collapse; }
+table.procs { width: 100%; min-width: 1140px; border-collapse: collapse; }
 .procs th {
   text-align: left; padding: 12px; font: 400 11px var(--mono); letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--text-muted);
@@ -158,6 +158,7 @@ table.procs { width: 100%; min-width: 1060px; border-collapse: collapse; }
 }
 .group-row .muted { letter-spacing: 0; }
 .proc-name { font: 700 14px var(--mono); color: var(--text-strong); }
+.proc-user { font: 12px var(--mono); white-space: nowrap; }
 .proc-cmd { font: 11px var(--mono); color: var(--text-muted); margin-top: 3px; max-width: 240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pill {
   display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600;

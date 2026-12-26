@@ -214,6 +214,10 @@ pub struct StartProcessSpec {
     /// daemon's own user.
     #[serde(default)]
     pub user: Option<String>,
+    /// Whether a process switched to another `user` gets the environment of
+    /// that user's login session. On by default.
+    #[serde(default = "default_shell_env")]
+    pub shell_env: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,6 +238,12 @@ pub struct ManagedProcess {
     /// User name (or numeric user id) the process is spawned as, if any.
     #[serde(default)]
     pub user: Option<String>,
+    #[serde(default = "default_shell_env")]
+    pub shell_env: bool,
+    /// User that owns the running process, read from the process itself rather
+    /// than from the configuration. Absent until the process has run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_user: Option<String>,
     pub restart_policy: RestartPolicy,
     pub max_restarts: u32,
     pub restart_count: u32,
@@ -397,6 +407,12 @@ pub fn default_crash_restart_limit() -> u32 {
     DEFAULT_CRASH_RESTART_LIMIT
 }
 
+/// Default for `shell_env`: a process that runs as another user gets that
+/// user's own environment.
+pub fn default_shell_env() -> bool {
+    true
+}
+
 fn default_stop_timeout_secs() -> u64 {
     5
 }
@@ -526,6 +542,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
 
         let mut process = fixture_process();
@@ -671,6 +688,8 @@ mod tests {
             cwd: None,
             env: HashMap::new(),
             user: None,
+            shell_env: true,
+            run_user: None,
             restart_policy: RestartPolicy::OnFailure,
             max_restarts: 10,
             restart_count: 0,
@@ -763,6 +782,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         }
     }
 }

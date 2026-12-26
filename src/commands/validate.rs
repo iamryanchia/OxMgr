@@ -608,6 +608,7 @@ mod tests {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         };
         let named = fixture_spec("api", "node server.js", vec![], 1);
 
@@ -717,6 +718,7 @@ module.exports = {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         }
     }
 

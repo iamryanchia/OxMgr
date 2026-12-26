@@ -60,6 +60,9 @@ pub struct EcosystemProcessSpec {
     pub stderr_log_override: Option<PathBuf>,
     /// User name (or numeric user id) the process should be spawned as.
     pub user: Option<String>,
+    /// Whether a process switched to another `user` gets the environment of
+    /// that user's login session.
+    pub shell_env: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -406,7 +409,8 @@ impl EcosystemApp {
             schedule: settings.schedule,
             stdout_log_override: settings.stdout_log_override,
             stderr_log_override: settings.stderr_log_override,
-            user: settings.user,
+            user: crate::process::privilege::normalize_user(settings.user)?,
+            shell_env: true,
         })
     }
 

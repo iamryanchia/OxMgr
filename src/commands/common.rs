@@ -123,6 +123,7 @@ pub(crate) fn expand_specs_with_deterministic_names(
                 stdout_log_override: spec.stdout_log_override.clone(),
                 stderr_log_override: spec.stderr_log_override.clone(),
                 user: crate::process::privilege::normalize_user(spec.user.clone())?,
+                shell_env: spec.shell_env,
             });
             #[cfg(not(unix))]
             if let Some(user) = expanded.last().and_then(|spec| spec.user.as_deref()) {
@@ -215,6 +216,7 @@ mod tests {
                 stdout_log_override: None,
                 stderr_log_override: None,
                 user: None,
+                shell_env: true,
             }],
             "tests",
         )

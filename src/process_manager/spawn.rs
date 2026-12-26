@@ -12,6 +12,8 @@ pub(super) struct SpawnProgram {
     pub(super) program: String,
     pub(super) args: Vec<String>,
     pub(super) extra_env: HashMap<String, String>,
+    /// Script for the program to read from stdin, instead of a file.
+    pub(super) stdin: Option<&'static str>,
 }
 
 pub(super) fn parse_command_line(command_line: &str) -> Result<(String, Vec<String>)> {
@@ -36,6 +38,7 @@ pub(super) fn resolve_spawn_program(
             program: process.command.clone(),
             args: process.args.clone(),
             extra_env: HashMap::new(),
+            stdin: None,
         });
     }
 
@@ -51,9 +54,22 @@ pub(super) fn resolve_spawn_program(
         );
     }
 
-    let bootstrap = ensure_node_cluster_bootstrap(base_dir)?;
+    // The bootstrap file lives in the daemon's private directory, which a
+    // process switched to another user cannot read. That process gets the
+    // same script on stdin instead (`node -`), which takes the same place in
+    // the argument list.
+    let (bootstrap_arg, stdin) = if process.user.is_some() {
+        ("-".to_string(), Some(NODE_CLUSTER_BOOTSTRAP))
+    } else {
+        (
+            ensure_node_cluster_bootstrap(base_dir)?
+                .display()
+                .to_string(),
+            None,
+        )
+    };
     let mut args = Vec::with_capacity(process.args.len() + 2);
-    args.push(bootstrap.display().to_string());
+    args.push(bootstrap_arg);
     args.push("--".to_string());
     args.extend(process.args.clone());
 
@@ -70,6 +86,7 @@ pub(super) fn resolve_spawn_program(
         program: process.command.clone(),
         args,
         extra_env,
+        stdin,
     })
 }
 

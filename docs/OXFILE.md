@@ -161,6 +161,7 @@ Details:
 - `cron_restart`: cron expression for scheduled restarts of a running service (five fields, or six with seconds first)
 - `schedule`: cron expression that makes the app a scheduled job: it is started at each occurrence and runs to completion instead of being kept running (see [Scheduled Jobs](#scheduled-jobs))
 - `user`: user name (or numeric user id) the process is spawned as (see [Run as a Specific User](#run-as-a-specific-user))
+- `shell_env`: bool (default `true`); a process that runs as another `user` gets the environment of that user's login session (see [Run as a Specific User](#run-as-a-specific-user))
 - `[apps.logs]` (or `[defaults.logs]`): optional table to override log file destinations
   - `stdout`: custom path for the stdout log file
   - `stderr`: custom path for the stderr log file
@@ -275,17 +276,24 @@ user = "www-data"
 
 Behavior:
 
-- `user` accepts a user name or a numeric user id (`"www-data"`, `"1000"`); the app's `HOME`, `USER` and `LOGNAME` environment variables are set to that account (values from `env` still win)
-- the privilege switch happens in the child before the command runs, so the daemon itself is never exposed to the app; supplementary groups are cleared and the primary gid/uid are set
-- stopping, restarting and reloading work as usual because the daemon keeps the required privileges for signals
-- the daemon must run as root, or the oxmgr binary must be granted the capabilities once:
+- `user` accepts a user name or a numeric user id (`"www-data"`, `"1000"`)
+- the switch to that user happens in the child, before the command runs, so the daemon itself never changes user; the child gets that user's primary gid and uid, and its supplementary groups are cleared
+- the process does not inherit the daemon's environment. It gets the environment of the user's login session: Oxmgr runs the user's login shell as that user (`<shell> -ilc`, in the user's home directory, with a ten-second timeout) and passes on what it reports, for any login shell. That covers `PATH` and everything the system-wide and the user's own shell startup files set up. Entries in `env` override it; `PWD`, `OLDPWD`, `SHLVL`, `_` and exported shell functions are not passed on
+- the environment is captured when a process of that user starts and is reused for five minutes; a running process keeps the environment it started with, so a change to the startup files reaches a process at its next start after that. When the shell cannot report an environment (it is not a login shell, or a startup file does not finish), a warning goes to the daemon log, the process starts with only the account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a base `PATH`, and the shell is not tried again for 30 seconds
+- set `shell_env = false` to skip the login shell: the process then starts with only `HOME`, `USER`, `LOGNAME`, `SHELL` and the base `PATH`, plus its `env`
+- these rules apply with the same `env`-wins precedence when `user` names the daemon's own user; only the switch itself is then skipped
+- the working directory (`cwd`) is entered by the process itself, as that user; it can be a directory inside the user's home that the daemon's own user cannot enter, and a directory the user cannot enter is a start error
+- `health_cmd` and `pre_reload_cmd` run as the same user, with the same environment, in the same working directory. A health check that needs a program from the user's `PATH` therefore works, and the daemon's own user no longer has to be able to enter the working directory
+- stopping, restarting and reloading work as usual because the daemon keeps the privileges needed to signal the process
+- a daemon that is not running as root refuses `user = "root"`: whichever privilege lets it change user would otherwise turn the process into a fully privileged root process
+- the daemon must run as root, or the oxmgr binary must carry the capabilities (Linux only; `setcap` does not exist on macOS, where the daemon has to run as root):
 
 ```sh
 sudo setcap cap_setuid,cap_setgid,cap_kill+eip /usr/local/bin/oxmgr
 ```
 
-  (`cap_kill` lets a non-root daemon terminate or restart the processes it switched to another user; the spawned process itself does not keep any of these capabilities)
-- a process whose `user` is the same as the daemon's own user needs no privileges at all
+- **keep a binary with these capabilities away from users who may not start processes as other users.** File capabilities take effect for everyone who can execute the file, and with them anyone can start a process as any user other than root, for example with `oxmgr runtime` and an oxfile of their own. Do not leave the binary world-executable in that case: put it in a directory only the daemon's account can enter, or make it executable by a dedicated group only
+- `cap_kill` is what lets a daemon that is not root terminate and restart the processes it switched to another user; a switched process keeps none of these capabilities
 - shell wrappers like `sudo -u <user> <cmd>` are not needed and break stop/restart, because the daemon cannot signal a process owned by another user through `sudo`
 
 Windows does not support `user`; specifying it is rejected with an error.

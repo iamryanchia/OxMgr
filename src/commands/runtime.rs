@@ -157,32 +157,44 @@ struct RuntimeEntry {
 async fn spawn_entry(config: &AppConfig, entry: &mut RuntimeEntry) -> Result<()> {
     let spawn = resolve_runtime_spawn(config, &entry.spec)?;
     let mut command = Command::new(&spawn.program);
+    // With a configured user, the child is switched to that user, gets that
+    // user's environment, and enters the working directory itself.
     #[cfg(unix)]
-    {
+    let (cwd_entered_by_switch, switches_user) = {
         let identity = crate::process::privilege::resolve_user(entry.spec.user.as_deref())
-            .with_context(|| format!("failed to resolve user for {}", entry.name))?;
-        if let Some(identity) = identity.as_ref() {
-            if let Some(home) = identity.home.as_ref() {
-                command.env("HOME", home);
-            }
-            command.env("USER", &identity.name);
-            command.env("LOGNAME", &identity.name);
-        }
-        // Keep each managed process in its own process group for signal
-        // fan-out, then drop to the configured user before the exec.
-        unsafe {
-            command.pre_exec(crate::process::privilege::make_pre_exec(identity));
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "failed to resolve the user for process {}: {err:#}",
+                    entry.name
+                )
+            })?;
+        let prepared = crate::process::privilege::prepare_command(
+            &mut command,
+            identity,
+            entry.spec.shell_env,
+            &entry.name,
+            entry.spec.cwd.as_deref(),
+        )
+        .await?;
+        (prepared.cwd_entered, prepared.switches_user)
+    };
+    #[cfg(not(unix))]
+    let (cwd_entered_by_switch, switches_user) = (false, false);
+    if !cwd_entered_by_switch {
+        if let Some(cwd) = &entry.spec.cwd {
+            command.current_dir(cwd);
         }
     }
+    let stdio = match spawn.stdin {
+        Some(_) => Stdio::piped(),
+        None => Stdio::null(),
+    };
     command
         .args(&spawn.args)
-        .stdin(Stdio::null())
+        .stdin(stdio)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    if let Some(cwd) = &entry.spec.cwd {
-        command.current_dir(cwd);
-    }
     if !entry.spec.env.is_empty() {
         command.envs(&entry.spec.env);
     }
@@ -209,17 +221,31 @@ async fn spawn_entry(config: &AppConfig, entry: &mut RuntimeEntry) -> Result<()>
         command.env("ROCR_VISIBLE_DEVICES", "");
     }
 
-    let spawn_result = command.spawn();
-    let mut child = match (spawn_result, entry.spec.user.as_deref()) {
-        (Err(err), Some(user)) if err.kind() == std::io::ErrorKind::PermissionDenied => {
-            anyhow::bail!(
-                "failed to spawn {} as user `{user}`: {err}; {}",
-                entry.spec.command,
-                crate::process::privilege::PRIVILEGE_HINT
-            );
-        }
-        (result, _) => result.with_context(|| format!("failed to spawn {}", entry.spec.command))?,
+    #[cfg(unix)]
+    let spawn_error = |err: std::io::Error| match entry.spec.user.as_deref() {
+        Some(user) if switches_user => crate::process::privilege::spawn_error(
+            &entry.spec.command,
+            user,
+            &err,
+            cwd_entered_by_switch,
+        ),
+        _ => anyhow::anyhow!("failed to spawn {}: {err}", entry.spec.command),
     };
+    #[cfg(not(unix))]
+    let spawn_error = |err: std::io::Error| {
+        let _ = switches_user;
+        anyhow::anyhow!("failed to spawn {}: {err}", entry.spec.command)
+    };
+    let mut child = command.spawn().map_err(spawn_error)?;
+    if let Some(script) = spawn.stdin {
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            stdin
+                .write_all(script.as_bytes())
+                .await
+                .context("failed to pass the cluster bootstrap to the process")?;
+        }
+    }
 
     if let Some(stdout) = child.stdout.take() {
         forward_logs(stdout, entry.name.clone(), "stdout".to_string(), false);
@@ -388,6 +414,8 @@ struct RuntimeSpawnPlan {
     program: String,
     args: Vec<String>,
     extra_env: HashMap<String, String>,
+    /// Script for the program to read from stdin, instead of a file.
+    stdin: Option<&'static str>,
 }
 
 fn resolve_runtime_spawn(config: &AppConfig, spec: &StartProcessSpec) -> Result<RuntimeSpawnPlan> {
@@ -397,8 +425,14 @@ fn resolve_runtime_spawn(config: &AppConfig, spec: &StartProcessSpec) -> Result<
             program: command,
             args,
             extra_env: HashMap::new(),
+            stdin: None,
         });
     }
+    // The bootstrap file would live in the daemon's private directory, which a
+    // process switched to another user cannot read. A process with a `user`
+    // gets the same script on stdin instead (`node -`), which takes the same
+    // place in the argument list.
+    let stdin_script = spec.user.as_ref().map(|_| NODE_CLUSTER_BOOTSTRAP);
 
     if !is_node_binary(&command) {
         anyhow::bail!("cluster mode requires a Node.js command (expected `node <script> ...`)");
@@ -412,9 +446,14 @@ fn resolve_runtime_spawn(config: &AppConfig, spec: &StartProcessSpec) -> Result<
         );
     }
 
-    let bootstrap = ensure_node_cluster_bootstrap(&config.base_dir)?;
+    let bootstrap_arg = match spec.user.as_ref() {
+        Some(_) => "-".to_string(),
+        None => ensure_node_cluster_bootstrap(&config.base_dir)?
+            .display()
+            .to_string(),
+    };
     let mut resolved_args = Vec::with_capacity(args.len() + 2);
-    resolved_args.push(bootstrap.display().to_string());
+    resolved_args.push(bootstrap_arg);
     resolved_args.push("--".to_string());
     resolved_args.extend(args);
 
@@ -430,6 +469,7 @@ fn resolve_runtime_spawn(config: &AppConfig, spec: &StartProcessSpec) -> Result<
         program: command,
         args: resolved_args,
         extra_env,
+        stdin: stdin_script,
     })
 }
 
@@ -698,6 +738,7 @@ module.exports = {
             stdout_log_override: None,
             stderr_log_override: None,
             user: None,
+            shell_env: true,
         }
     }
 
